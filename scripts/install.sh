@@ -2,12 +2,12 @@
 # Install locally, without root unless opting into dpkg manually.
 # Download only from an explicit versioned release over verified HTTPS.
 set -eu
-release=https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.1.0
+release=https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.1.1
 if [ "$(uname -s)" != Darwin ]; then
     echo "This is a jailbroken iOS ARMv7 installer, not a Linux installer." >&2
     exit 1
 fi
-case "$(uname -m)" in armv7|armv7s) ;; *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1;; esac
+case "$(uname -m)" in armv7|armv7s|iPad2,*|iPad3,1|iPad3,2|iPad3,3|iPhone4,1|iPhone5,*|iPod5,1) ;; *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1;; esac
 if [ "$(id -u)" = 0 ]; then
     echo "Run as mobile, not root. For system-wide installs use the .deb with dpkg." >&2
     exit 1

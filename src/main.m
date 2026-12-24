@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "0.1.0"
+#define VERSION "0.1.1"
 #define LIMIT (32 * 1024)
 #define MAX_ROUNDS 10
 #define MAX_HISTORY_BYTES (256 * 1024)

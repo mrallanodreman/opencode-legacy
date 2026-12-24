@@ -6,7 +6,7 @@ Independent experimental native coding agent for jailbroken **iOS 9, ARMv7** (iP
 
 Upstream OpenCode's Bun build currently targets x64/ARM64. Linux armhf, Android ARM and macOS Intel binaries cannot execute on iOS 9. This project replaces that runtime with Objective-C/Foundation and POSIX, targeting a 32-bit Mach-O executable. It requires neither Node.js nor remote SSH for local-mode use.
 
-## Current milestone: 0.1.0 experimental
+## Current milestone: 0.1.1 experimental
 
 - Interactive CLI, UTF-8, conversation context (in memory), /reset, /help and /quit.
 - User-selected model and full HTTPS API URL (OpenAI-compatible /v1/chat/completions).
@@ -40,14 +40,16 @@ cd build/test-project
 ../opencode-legacy --self-test
 ```
 
-Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful push on main triggers automatic experimental v0.1.0 prerelease publication. A manual run with publish enabled is also available.
+Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful push on main triggers automatic experimental v0.1.1 prerelease publication. A manual run with publish enabled is also available.
 
 ## Download and install after a successful published build
 
-Do not run the following until v0.1.0 exists. The repository/release must be public for direct unauthenticated downloads.
+Use v0.1.1 or later for DEB installation; the experimental v0.1.0 package had a restrictive archive root directory mode. The v0.1.1 package build explicitly sets 0755.
+
+Do not run the following until v0.1.1 exists. The repository/release must be public for direct unauthenticated downloads.
 
 ```sh
-curl -fL https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.1.0/install.sh -o /tmp/opencode-legacy-install.sh
+curl -fL https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.1.1/install.sh -o /tmp/opencode-legacy-install.sh
 sh /tmp/opencode-legacy-install.sh
 export PATH="$HOME/bin:$PATH"
 opencode-legacy --version
@@ -60,7 +62,7 @@ sh ./install.sh ./opencode-legacy ./SHA256SUMS
 export PATH="$HOME/bin:$PATH"
 ```
 
-Alternatively transfer the .deb, validate its SHA256 checksum against SHA256SUMS on a trusted computer, and install as root with `dpkg -i opencode-legacy_0.1.0_iphoneos-arm.deb`. Run the agent as **mobile**, never as root.
+Alternatively transfer the .deb, validate its SHA256 checksum against SHA256SUMS on a trusted computer, and install as root with `dpkg -i opencode-legacy_0.1.1_iphoneos-arm.deb`. Run the agent as **mobile**, never as root.
 
 ## Usage
 
