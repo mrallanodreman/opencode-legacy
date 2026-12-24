@@ -1,0 +1,68 @@
+name: Native ARMv7 iOS 9
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'Makefile'
+      - 'control'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Create experimental v0.1.0 prerelease after successful verification'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  host-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native host compile and self-test
+        run: |
+          mkdir -p build/test-project
+          clang -fobjc-arc -fblocks -O2 -Wall -Wextra src/main.m -framework Foundation -o build/opencode-legacy
+          build/opencode-legacy --version
+          cd build/test-project
+          ../opencode-legacy --self-test
+  ios-armv7:
+    runs-on: ubuntu-22.04
+    env:
+      THEOS: ${{ github.workspace }}/.toolchain/theos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 xz-utils dpkg-dev file
+      - name: Cross-toolchain and SDK
+        run: bash scripts/bootstrap-theos.sh
+      - name: Build and verify iOS executable and gzip DEB
+        run: bash scripts/build-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencode-legacy-armv7-ios9
+          path: dist/
+          if-no-files-found: error
+  prerelease:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [host-test, ios-armv7]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: opencode-legacy-armv7-ios9
+          path: dist
+      - name: Publish verified artifacts (experimental)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          gh release create v0.1.0 --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease --title "OpenCode Legacy 0.1.0 (ARMv7 experimental)" --notes "Cross-compiled and statically verified. Must still be tested on a real iOS 9 jailbroken device." opencode-legacy opencode-legacy_0.1.0_iphoneos-arm.deb SHA256SUMS install.sh
