@@ -1,0 +1,9 @@
+Package: art.edgemarketing.opencodelegacy
+Name: OpenCode Legacy
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Independent native terminal coding agent for jailbroken iOS 9 ARMv7; external inference and locally approved tools.
+Maintainer: OpenCode Legacy maintainers
+Author: OpenCode Legacy maintainers
+Section: Development
+Priority: optional
