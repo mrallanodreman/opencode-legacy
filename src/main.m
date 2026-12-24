@@ -322,9 +322,10 @@ int main(int argc, char **argv) {
         char cwd[PATH_MAX];
         if (!getcwd(cwd,sizeof cwd)) return 1;
         workspace = [[NSString stringWithUTF8String:cwd] stringByResolvingSymlinksInPath];
-        if (argc > 1 && !strcmp(argv[1],"--version")) { printf("OpenCode Legacy %s\n",VERSION); return 0; }
-        if (argc > 1 && !strcmp(argv[1],"--self-test")) return SelfTest();
-        if (argc > 1 && (!strcmp(argv[1],"--help") || !strcmp(argv[1],"-h"))) {
+        NSString *flag = argc > 1 ? ([NSString stringWithUTF8String:argv[1]] ?: @"") : @"";
+        if ([flag isEqualToString:@"--version"]) { printf("OpenCode Legacy %s\n",VERSION); return 0; }
+        if ([flag isEqualToString:@"--self-test"]) return SelfTest();
+        if ([flag isEqualToString:@"--help"] || [flag isEqualToString:@"-h"]) {
             puts("opencode-legacy [--version|--self-test|--help]\nSet LEGACY_MODEL and optional LEGACY_API_URL (full HTTPS /v1/chat/completions).\nAPI key: LEGACY_API_KEY or hidden prompt. Run in a dedicated project directory as mobile.");
             return 0;
         }
@@ -344,7 +345,7 @@ int main(int argc, char **argv) {
         unsetenv("LEGACY_API_KEY");
         if (!apiKey.length) {
             char *pass = getpass("API key (hidden): ");
-            if (pass) { apiKey = [NSString stringWithUTF8String:pass]; memset(pass,0,strlen(pass)); }
+            if (pass) { apiKey = [NSString stringWithUTF8String:pass]; volatile char *wipe = pass; while (*wipe) *wipe++ = 0; }
         }
         if (!apiKey.length) { Error(@"API key required."); return 1; }
         Print([NSString stringWithFormat:@"\nOpenCode Legacy %s — native agent\nWorkspace: %@\nProvider: %@ | Model: %@\n/help for commands. All tools need approval.\n",VERSION,workspace,url.host,model]);
