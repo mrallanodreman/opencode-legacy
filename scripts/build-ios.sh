@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 : "${THEOS:=$HOME/theos}"
 export THEOS
 test -f "$THEOS/makefiles/common.mk" || { echo "Set THEOS, or run scripts/bootstrap-theos.sh"; exit 1; }
-test -d "$THEOS/sdks/iPhoneOS9.3.sdk" || { echo "iPhoneOS9.3.sdk required"; exit 1; }
+test -d "$THEOS/sdks/iPhoneOS10.3.sdk" || { echo "iPhoneOS10.3.sdk required"; exit 1; }
 make clean
 make -j2
 mkdir -p dist

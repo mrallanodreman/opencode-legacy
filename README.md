@@ -20,7 +20,7 @@ Upstream OpenCode's Bun build currently targets x64/ARM64. Linux armhf, Android 
 
 ## Build (Linux x86_64)
 
-Use a trusted machine; the bootstrap downloads the Theos-supported cross toolchain and iOS 9.3 SDK. Dependencies on Debian/Ubuntu:
+Use a trusted machine; the bootstrap downloads the Theos-supported cross toolchain and iOS 10.3 SDK (with iOS 9.0 minimum deployment target; 9.3 SDK has missing library stubs). Dependencies on Debian/Ubuntu:
 
 ```bash
 sudo apt install build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 xz-utils dpkg-dev file python3
@@ -40,7 +40,7 @@ cd build/test-project
 ../opencode-legacy --self-test
 ```
 
-Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a manual run with publish enabled creates an experimental v0.1.0 prerelease only after both jobs pass.
+Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful push on main triggers automatic experimental v0.1.0 prerelease publication. A manual run with publish enabled is also available.
 
 ## Download and install after a successful published build
 
