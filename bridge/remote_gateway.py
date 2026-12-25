@@ -23,6 +23,9 @@ MAX_BODY = 65536
 MAX_FRAME = 256 * 1024
 MAX_EVENTS = 512
 IDLE = 35 * 60
+PAIR_TTL = 5 * 60
+MAX_PAIRINGS = 12
+PAIR_INTERVAL = 5
 BRIDGE = Path(__file__).with_name("opencode_legacy_bridge.py")
 
 
@@ -119,14 +122,82 @@ class Gateway(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 16
 
-    def __init__(self, address, digest, factory=Session):
+    def __init__(self, address, digest, factory=Session, pair_file=None):
         self.digest = digest
         self.factory = factory
         self.state_lock = threading.Lock()
         self.session = None
+        self.pair_file = Path(pair_file) if pair_file else None
+        self.pairings = {}
+        self.last_pair_start = -PAIR_INTERVAL
+        self.paired_digest = None
+        if self.pair_file:
+            try:
+                data = json.loads(self.pair_file.read_text())
+                if data.get("owner") == digest and re.fullmatch(r"[0-9a-f]{64}", data.get("device", "")):
+                    self.paired_digest = data["device"]
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
         self.slots = threading.BoundedSemaphore(16)
         super().__init__(address, Handler)
         threading.Thread(target=self.reap, daemon=True).start()
+
+    def pairing(self, path, body, owner):
+        # Called with state_lock held. Anonymous requests cannot authorize a device.
+        if not self.pair_file:
+            return 404, {"error": "Pairing not enabled"}
+        now = time.monotonic()
+        self.pairings = {k: v for k, v in self.pairings.items() if v["expires"] > now}
+        if path == "/v1/pair/start":
+            if now - self.last_pair_start < PAIR_INTERVAL or len(self.pairings) >= MAX_PAIRINGS:
+                return 429, {"error": "Pairing temporarily busy"}
+            self.last_pair_start = now
+            code = "%08d" % secrets.randbelow(100_000_000)
+            while code in self.pairings:
+                code = "%08d" % secrets.randbelow(100_000_000)
+            ticket = secrets.token_urlsafe(32)
+            self.pairings[code] = {"ticket": hashlib.sha256(ticket.encode()).hexdigest(),
+                                   "expires": now + PAIR_TTL, "token": None}
+            return 200, {"code": code, "ticket": ticket, "expires_in": PAIR_TTL}
+        code = body.get("code")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{8}", code):
+            return 400, {"error": "Invalid pairing code"}
+        record = self.pairings.get(code)
+        if path == "/v1/pair/approve":
+            if not owner:
+                return 401, {"error": "Owner authorization required"}
+            if not record or record["token"]:
+                return 404, {"error": "Pairing code expired or already approved"}
+            token = secrets.token_urlsafe(32)
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            try:
+                # Only the hash persists. Rotating the owner key invalidates this device.
+                tmp = self.pair_file.with_suffix(".tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    json.dump({"owner": self.digest, "device": digest}, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, self.pair_file)
+            except OSError:
+                return 503, {"error": "Pairing storage unavailable"}
+            # One paired device; approving another invalidates the previous one.
+            self.paired_digest = digest
+            for k in list(self.pairings):
+                if k != code:
+                    del self.pairings[k]
+            record["token"] = token
+            return 200, {"ok": True}
+        ticket = body.get("ticket")
+        if not record or not isinstance(ticket, str) or len(ticket) != 43 or not hmac.compare_digest(
+                hashlib.sha256(ticket.encode()).hexdigest(), record["ticket"]):
+            return 404, {"error": "Pairing not found or expired"}
+        if path == "/v1/pair/poll":
+            return 200, {"token": record["token"]} if record["token"] else {"pending": True}
+        if path == "/v1/pair/finish" and record["token"]:
+            del self.pairings[code]
+            return 200, {"ok": True}
+        return 400, {"error": "Invalid pairing request"}
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
@@ -177,14 +248,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/pair" and self.server.pair_file:
+            page = Path(__file__).with_name("pair.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         self.reply(200 if self.path == "/healthz" else 404,
                    {"ok": self.path == "/healthz"})
 
     def do_POST(self):
         token = self.headers.get("Authorization", "")
-        if not token.startswith("Bearer ") or not hmac.compare_digest(
-                hashlib.sha256(token[7:].encode()).hexdigest(), self.server.digest):
+        token_digest = hashlib.sha256(token[7:].encode()).hexdigest() if token.startswith("Bearer ") else ""
+        owner = hmac.compare_digest(token_digest, self.server.digest)
+        pairing = self.path in ("/v1/pair/start", "/v1/pair/poll", "/v1/pair/finish", "/v1/pair/approve")
+        if not pairing and not owner and not hmac.compare_digest(token_digest or "!", self.server.paired_digest or "?"):
             self.reply(401, {"error": "Unauthorized"})
+            return
+        if self.path == "/v1/pair/approve" and not owner:
+            self.reply(401, {"error": "Owner authorization required"})
             return
         if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
             self.reply(400, {"error": "Invalid request"})
@@ -200,6 +289,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": "Invalid request"})
             return
         with self.server.state_lock:
+            if pairing:
+                status, response = self.server.pairing(self.path, body, owner)
+                self.reply(status, response)
+                return
+            # Revalidate inside the lock in case a new device was just approved.
+            if not owner and not hmac.compare_digest(token_digest or "!", self.server.paired_digest or "?"):
+                self.reply(401, {"error": "Unauthorized"})
+                return
             s = self.server.session
             if self.path == "/v1/open":
                 if s and not s.closed:
@@ -241,7 +338,8 @@ def main():
     digest = os.environ.get("OPENCODE_REMOTE_TOKEN_SHA256", "")
     if os.geteuid() == 0 or not re.fullmatch(r"[0-9a-f]{64}", digest):
         sys.exit("Refusing startup: nonroot and a 64-character lowercase SHA256 of a random owner access key required.")
-    Gateway(("0.0.0.0", 8080), digest).serve_forever()
+    pair_file = Path.home() / ".opencode-legacy-pairing" / "device.json"
+    Gateway(("0.0.0.0", 8080), digest, pair_file=pair_file).serve_forever()
 
 
 if __name__ == "__main__":

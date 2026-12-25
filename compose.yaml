@@ -9,6 +9,7 @@ services:
     volumes:
       - codex-home:/home/node/.opencode-legacy-codex
       - codex-workspace:/home/node/opencode-legacy-workspace
+      - pairing-state:/home/node/.opencode-legacy-pairing
     cap_drop:
       - ALL
     security_opt:
@@ -18,3 +19,4 @@ services:
 volumes:
   codex-home:
   codex-workspace:
+  pairing-state:

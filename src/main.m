@@ -19,7 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
+static NSString * const DefaultRemoteOrigin = @"https://opencode.edgemarketing.tech";
 #define LIMIT (32 * 1024)
 #define MAX_ROUNDS 10
 #define MAX_HISTORY_BYTES (256 * 1024)
@@ -344,15 +345,16 @@ static BOOL ValidRemoteOrigin(NSString *origin) {
            !c.user && !c.password && !c.query && !c.fragment &&
            (!c.path.length || [c.path isEqual:@"/"]);
 }
-static NSDictionary *RemoteHTTP(NSURLSession *session, NSString *origin, NSString *key,
-                                 NSString *path, NSDictionary *payload) {
+static NSDictionary *RemoteRequest(NSURLSession *session, NSString *origin, NSString *key,
+                                 NSString *path, NSDictionary *payload, NSInteger *statusOut) {
+    if (statusOut) *statusOut = 0;
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
         [NSURL URLWithString:[origin stringByAppendingString:path]]];
     req.HTTPMethod = @"POST";
     req.HTTPBody = JSON(payload, NULL);
     req.timeoutInterval = 25;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [req setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
+    if (key.length) [req setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block NSData *data; __block NSURLResponse *response; __block NSError *error;
     NSURLSessionDataTask *task = [session dataTaskWithRequest:req completionHandler:
@@ -367,6 +369,7 @@ static NSDictionary *RemoteHTTP(NSURLSession *session, NSString *origin, NSStrin
         Error([NSString stringWithFormat:@"HTTPS error: %@ (verify TLS trust and network)", error.localizedDescription]);
         return nil;
     }
+    if (statusOut && [response isKindOfClass:[NSHTTPURLResponse class]]) *statusOut = [(NSHTTPURLResponse *)response statusCode];
     if (![response isKindOfClass:[NSHTTPURLResponse class]] ||
         [(NSHTTPURLResponse *)response statusCode] != 200 || data.length > 512*1024) {
         Error([NSString stringWithFormat:@"Remote server rejected request (HTTP %ld).",
@@ -376,23 +379,108 @@ static NSDictionary *RemoteHTTP(NSURLSession *session, NSString *origin, NSStrin
     id parsed = Parse(data);
     return [parsed isKindOfClass:[NSDictionary class]] ? parsed : nil;
 }
-static int RemoteHTTPS(NSString *origin) {
-    if (!origin.length) { Print(@"Private HTTPS server (https://host): "); origin = Line(); }
+static NSDictionary *RemoteHTTP(NSURLSession *session, NSString *origin, NSString *key,
+                                 NSString *path, NSDictionary *payload) {
+    return RemoteRequest(session, origin, key, path, payload, NULL);
+}
+static BOOL ValidDeviceToken(NSString *key) {
+    if (key.length != 43) return NO;
+    return [key rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:
+        @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"] invertedSet]].location == NSNotFound;
+}
+static NSString *PairDirectory(void) {
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@".opencode-legacy"];
+    if (mkdir(dir.fileSystemRepresentation,0700) != 0 && errno != EEXIST) return nil;
+    struct stat st;
+    if (lstat(dir.fileSystemRepresentation,&st) != 0 || !S_ISDIR(st.st_mode) ||
+        st.st_uid != geteuid() || (st.st_mode & 077) != 0) return nil;
+    return dir;
+}
+static NSString *LoadDeviceKey(NSString *origin) {
+    NSString *dir = PairDirectory();
+    if (!dir) return nil;
+    NSString *path = [dir stringByAppendingPathComponent:@"device.json"];
+    int fd = open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW);
+    if (fd < 0) return nil;
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 077) || st.st_size <= 0 || st.st_size > 2048) { close(fd); return nil; }
+    char data[2048]; ssize_t n = read(fd,data,sizeof data); close(fd);
+    if (n <= 0 || n != st.st_size) return nil;
+    NSDictionary *obj = Dict(Parse([NSData dataWithBytes:data length:(NSUInteger)n]));
+    NSString *key = Str(obj[@"token"]);
+    return [Str(obj[@"origin"]) isEqualToString:origin] && ValidDeviceToken(key) ? key : nil;
+}
+static BOOL SaveDeviceKey(NSString *origin, NSString *key) {
+    NSString *dir = PairDirectory();
+    if (!dir || !ValidDeviceToken(key)) return NO;
+    NSString *path = [dir stringByAppendingPathComponent:@"device.json"];
+    NSString *tmp = [dir stringByAppendingPathComponent:@"pair-XXXXXX"];
+    char *name = strdup(tmp.fileSystemRepresentation);
+    if (!name) return NO;
+    int fd = mkstemp(name);
+    if (fd < 0) { free(name); return NO; }
+    NSData *data = JSON(@{@"origin":origin,@"token":key},NULL);
+    BOOL ok = data && (write(fd,data.bytes,data.length) == (ssize_t)data.length) && fsync(fd) == 0;
+    if (close(fd) != 0) ok = NO;
+    if (ok) ok = rename(name,path.fileSystemRepresentation) == 0;
+    if (!ok) unlink(name);
+    free(name);
+    return ok;
+}
+static NSString *PairDevice(NSURLSession *session, NSString *origin) {
+    NSDictionary *start = RemoteHTTP(session,origin,nil,@"/v1/pair/start",@{});
+    NSString *code = Str(start[@"code"]), *ticket = Str(start[@"ticket"]);
+    if (code.length != 8 || [code rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location != NSNotFound ||
+        !ValidDeviceToken(ticket)) { Error(@"Unable to start pairing. Verify the gateway is updated."); return nil; }
+    Print([NSString stringWithFormat:@"\nConnect this iPad once.\nOn your iPhone open %@/pair\nEnter code: %@\nApprove using your owner key on the iPhone. Waiting (5 minutes)...\n",origin,code]);
+    NSDictionary *payload = @{@"code":code,@"ticket":ticket};
+    NSTimeInterval deadline = [NSProcessInfo processInfo].systemUptime + 300.0;
+    while ([NSProcessInfo processInfo].systemUptime < deadline) {
+        @autoreleasepool {
+            NSDictionary *result = RemoteHTTP(session,origin,nil,@"/v1/pair/poll",payload);
+            if (!result) return nil;
+            NSString *token = Str(result[@"token"]);
+            if (ValidDeviceToken(token)) {
+                if (!SaveDeviceKey(origin,token)) { Error(@"Could not securely save this iPad credential."); return nil; }
+                (void)RemoteHTTP(session,origin,nil,@"/v1/pair/finish",payload);
+                Print(@"iPad paired. Reopen OpenCode Legacy anytime without this step.\n");
+                return token;
+            }
+            if (![result[@"pending"] boolValue]) return nil;
+        }
+        sleep(2);
+    }
+    Error(@"Pairing expired. Run opencode-legacy to try again.");
+    return nil;
+}
+static int RemoteHTTPS(NSString *origin, BOOL forcePair, BOOL ownerMode) {
     if (!ValidRemoteOrigin(origin)) { Error(@"Specify a trusted HTTPS origin, without a path or credentials."); return 1; }
     if ([origin hasSuffix:@"/"]) origin = [origin substringToIndex:origin.length-1];
     Print([NSString stringWithFormat:@"Private server: %@. Remote tools run in its isolated workspace.\n",origin]);
-    char *pass = getpass("Owner access key (hidden, not your OpenAI password): ");
-    NSString *key = pass ? [NSString stringWithUTF8String:pass] : nil;
-    if (pass) { volatile char *wipe = pass; while (*wipe) *wipe++ = 0; }
-    if (key.length < 32 || key.length > 128) {
-        Error(@"A random owner access key is required."); return 1;
-    }
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.HTTPShouldSetCookies = NO; cfg.URLCache = nil;
     cfg.timeoutIntervalForResource = 30;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg delegate:[NoRedirect new] delegateQueue:nil];
-    NSString *sid = Str(RemoteHTTP(session, origin, key, @"/v1/open", @{})[@"session"]);
-    if (!sid.length && Confirm(@"If a previously disconnected session is still active, end that session and reconnect?")) {
+    NSString *key = nil;
+    if (ownerMode) {
+        char *pass = getpass("Owner access key (hidden): ");
+        key = pass ? [NSString stringWithUTF8String:pass] : nil;
+        if (pass) { volatile char *wipe = pass; while (*wipe) *wipe++ = 0; }
+        if (key.length < 32 || key.length > 128) { Error(@"A random owner access key is required."); return 1; }
+    } else {
+        if (!forcePair) key = LoadDeviceKey(origin);
+        if (!key.length) key = PairDevice(session,origin);
+        if (!key.length) { [session invalidateAndCancel]; return 1; }
+    }
+    NSInteger status = 0;
+    NSString *sid = Str(RemoteRequest(session, origin, key, @"/v1/open", @{}, &status)[@"session"]);
+    if (status == 401 && !ownerMode && !forcePair) {
+        Print(@"Saved pairing no longer valid. Authorize this iPad again.\n");
+        key = PairDevice(session,origin);
+        if (key.length) sid = Str(RemoteRequest(session,origin,key,@"/v1/open",@{},&status)[@"session"]);
+    }
+    if (!sid.length && status == 409 && Confirm(@"If a previously disconnected session is still active, end that session and reconnect?")) {
         sid = Str(RemoteHTTP(session, origin, key, @"/v1/open", @{@"replace":@YES})[@"session"]);
     }
     if (!sid.length) { [session invalidateAndCancel]; return 1; }
@@ -433,7 +521,7 @@ static int RemoteHTTPS(NSString *origin) {
 static int SelfTest(void) {
     NSArray *tools = Tools();
     NSData *data = JSON(tools,NULL);
-    if (!ValidRemoteOrigin(@"https://example.com") || ValidRemoteOrigin(@"http://example.com") || ValidRemoteOrigin(@"https://a:b@example.com") || ValidRemoteOrigin(@"https://example.com/foo") || !ValidSSHTarget(@"mobile@superserver") || ValidSSHTarget(@"-oProxyCommand=x") || ValidSSHTarget(@"host;whoami") ||
+    if (!ValidDeviceToken(@"0123456789012345678901234567890123456789012") || ValidDeviceToken(@"bad") || !ValidRemoteOrigin(@"https://example.com") || ValidRemoteOrigin(@"http://example.com") || ValidRemoteOrigin(@"https://a:b@example.com") || ValidRemoteOrigin(@"https://example.com/foo") || !ValidSSHTarget(@"mobile@superserver") || ValidSSHTarget(@"-oProxyCommand=x") || ValidSSHTarget(@"host;whoami") ||
         tools.count != 4 || Array(Parse(data)).count != 4 || !Within(workspace) || Path(@"../",NO) ||
         !Path(@".",NO) || ![Tool(@"unknown",@{}) hasPrefix:@"Error"] || ![Safe(@"\033[31m") hasPrefix:@"\\u001b"]) {
         Error(@"Self-test failed."); return 1;
@@ -450,23 +538,26 @@ int main(int argc, char **argv) {
         if ([flag isEqualToString:@"--version"]) { printf("OpenCode Legacy %s\n",VERSION); return 0; }
         if ([flag isEqualToString:@"--self-test"]) return SelfTest();
         if ([flag isEqualToString:@"--help"] || [flag isEqualToString:@"-h"]) {
-            puts("opencode-legacy [--version|--self-test|--help|--codex [SSH-host]|--remote [HTTPS-origin]]\n--remote: private authenticated HTTPS container; set LEGACY_REMOTE_URL or supply an origin.\n--codex: private SSH bridge; set LEGACY_CODEX_SSH or supply an alias.\nAPI mode: Set LEGACY_MODEL and optional LEGACY_API_URL (full HTTPS /v1/chat/completions).\nAPI key: LEGACY_API_KEY or hidden prompt. Run in a dedicated project directory as mobile.");
+            puts("opencode-legacy [--version|--self-test|--help|--pair|--remote [HTTPS-origin]|--owner [HTTPS-origin]|--codex [SSH-host]|--api]\nDefault: connect to the preconfigured private HTTPS server; first use pairs on your iPhone.\n--pair: replace the saved device pairing. --owner: manual owner key (legacy fallback).\n--remote: override default origin (or set LEGACY_REMOTE_URL).\n--codex: private SSH bridge; set LEGACY_CODEX_SSH or supply an alias.\n--api: local API mode with LEGACY_MODEL, LEGACY_API_URL and LEGACY_API_KEY. Run as mobile.");
             return 0;
         }
         if (geteuid() == 0) { Error(@"Run as the unprivileged mobile user, not root."); return 1; }
         if (!isatty(STDIN_FILENO)) { Error(@"Interactive terminal required."); return 1; }
         if ([workspace isEqual:@"/"]) { Error(@"Choose a project directory, not filesystem root."); return 1; }
-        if ([flag isEqualToString:@"--remote"] || (!flag.length && Env("LEGACY_REMOTE_URL").length)) {
-            if (argc > 3) { Error(@"Usage: opencode-legacy --remote [HTTPS-origin]"); return 1; }
+        BOOL explicitRemote = [flag isEqualToString:@"--remote"] || [flag isEqualToString:@"--pair"] || [flag isEqualToString:@"--owner"];
+        BOOL legacyAPI = Env("LEGACY_MODEL").length || Env("LEGACY_API_URL").length || Env("LEGACY_API_KEY").length;
+        if (explicitRemote || (!flag.length && (Env("LEGACY_REMOTE_URL").length || (!Env("LEGACY_CODEX_SSH").length && !legacyAPI)))) {
+            if (argc > 3) { Error(@"Usage: opencode-legacy [--remote|--pair|--owner] [HTTPS-origin]"); return 1; }
             NSString *origin = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : Env("LEGACY_REMOTE_URL");
-            return RemoteHTTPS(origin);
+            return RemoteHTTPS(origin.length ? origin : DefaultRemoteOrigin, [flag isEqualToString:@"--pair"], [flag isEqualToString:@"--owner"]);
         }
         if ([flag isEqualToString:@"--codex"] || (!flag.length && Env("LEGACY_CODEX_SSH").length)) {
             if (argc > 3) { Error(@"Usage: opencode-legacy --codex [SSH-host]"); return 1; }
             NSString *target = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : Env("LEGACY_CODEX_SSH");
             return RemoteCodex(target);
         }
-        if (flag.length) { Error(@"Unknown option. Use --help."); return 1; }
+        if (flag.length && ![flag isEqualToString:@"--api"]) { Error(@"Unknown option. Use --help."); return 1; }
+        if (argc > 2) { Error(@"Usage: opencode-legacy --api"); return 1; }
         apiURL = Env("LEGACY_API_URL");
         if (!apiURL.length) apiURL = @"https://api.openai.com/v1/chat/completions";
         NSURL *url = [NSURL URLWithString:apiURL];

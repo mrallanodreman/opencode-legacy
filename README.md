@@ -6,7 +6,7 @@ Independent experimental native coding agent for jailbroken **iOS 9, ARMv7** (iP
 
 Upstream OpenCode's Bun build currently targets x64/ARM64. Linux armhf, Android ARM and macOS Intel binaries cannot execute on iOS 9. This project replaces that runtime with Objective-C/Foundation and POSIX, targeting a 32-bit Mach-O executable. It requires neither Node.js nor remote SSH for local-mode use.
 
-## Current milestone: 0.3.0 experimental
+## Current milestone: 0.4.0 experimental
 
 - Interactive CLI, UTF-8, conversation context (in memory), /reset, /help and /quit.
 - User-selected model and full HTTPS API URL (OpenAI-compatible /v1/chat/completions).
@@ -42,16 +42,16 @@ cd build/test-project
 ../opencode-legacy --self-test
 ```
 
-Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful iOS build and bridge tests on main trigger automatic experimental v0.3.0 prerelease publication. A manual run with publish enabled is also available.
+Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful iOS build and bridge tests on main trigger automatic experimental v0.4.0 prerelease publication. A manual run with publish enabled is also available.
 
 ## Download and install after a successful published build
 
-Use v0.3.0 for the remote HTTPS container, or v0.2.0 for the SSH Codex bridge (v0.1.1 or later for DEB installation); the experimental v0.1.0 package had a restrictive archive root directory mode. The v0.1.1 package build explicitly sets 0755.
+Use v0.4.0 for the remote HTTPS container, or v0.2.0 for the SSH Codex bridge (v0.1.1 or later for DEB installation); the experimental v0.1.0 package had a restrictive archive root directory mode. The v0.1.1 package build explicitly sets 0755.
 
-Do not run the following until v0.3.0 exists. The repository/release must be public for direct unauthenticated downloads.
+Do not run the following until v0.4.0 exists. The repository/release must be public for direct unauthenticated downloads.
 
 ```sh
-curl -fL https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.3.0/install.sh -o /tmp/opencode-legacy-install.sh
+curl -fL https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.4.0/install.sh -o /tmp/opencode-legacy-install.sh
 sh /tmp/opencode-legacy-install.sh
 export PATH="$HOME/bin:$PATH"
 opencode-legacy --version
@@ -64,7 +64,7 @@ sh ./install.sh ./opencode-legacy ./SHA256SUMS
 export PATH="$HOME/bin:$PATH"
 ```
 
-Alternatively transfer the .deb, validate its SHA256 checksum against SHA256SUMS on a trusted computer, and install as root with `dpkg -i opencode-legacy_0.3.0_iphoneos-arm.deb`. Run the agent as **mobile**, never as root.
+Alternatively transfer the .deb, validate its SHA256 checksum against SHA256SUMS on a trusted computer, and install as root with `dpkg -i opencode-legacy_0.4.0_iphoneos-arm.deb`. Run the agent as **mobile**, never as root.
 
 ## Usage
 
@@ -147,13 +147,27 @@ For personal access to your own SuperServer only. This is not a public Codex API
 
 ### Use from another network
 
-Update the package in Cydia. In the iPad terminal, as the unprivileged mobile user:
+Update the package in Cydia. The default first-party deployment is preset to
+`https://opencode.edgemarketing.tech`. As the unprivileged mobile user, run:
 
 ```sh
-opencode-legacy --remote https://YOUR-PRIVATE-HOST
+opencode-legacy
 ```
 
-Enter the owner access key when prompted (hidden). The service then starts the existing Codex bridge. Scan the official device-login QR with your modern phone and enter the displayed temporary code yourself. Existing managed sessions are reused. Use /quit or /logout to end the session; if disconnected unexpectedly, the next connection can explicitly replace an old active session. The gateway rejects concurrent sessions and expires abandoned sessions. A separate owner key protects the terminal even if an attacker reaches the public HTTPS domain. Never paste it into an untrusted origin.
+On first run, an eight-digit pairing code appears. Open the HTTPS server's
+`/pair` page on your modern iPhone, enter the displayed code and paste the owner
+access key there. The iPad receives its own random 256-bit credential via
+HTTPS and stores it in its mobile-only 0600 file. Never package the owner's
+key in the public Cydia release. The short code expires in five minutes,
+cannot authorize a device alone, and is distinct from the official Codex
+device authorization. The owner key is required for approving a new iPad; the
+paired token cannot approve other devices. Pairing again revokes the old device.
+
+Next launches use the saved credential automatically. The original Codex
+device-code QR may still require approval once; its session is persisted on the
+server. Use `--pair` to force re-pairing, `--remote https://YOUR-PRIVATE-HOST`
+to pick another trusted server, or `--owner` for an explicitly manual owner-key
+fallback. Use `--api` for the original local API mode.
 
 No device code is automatically approved. QR and login codes are sent only through the authenticated, non-cached terminal. Unknown approvals are declined; supported command/file approvals remain explicit, no approval is inferred from an unrestricted remote RPC. Container permissions are intentionally limited; if Codex cannot establish its sandbox, fix the environment rather than disable the sandbox or mount host resources.
 

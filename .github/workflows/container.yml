@@ -29,9 +29,9 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
-          docker tag legacy-check "$image:0.3.0"
+          docker tag legacy-check "$image:0.4.0"
           docker tag legacy-check "$image:main"
           docker tag legacy-check "$image:sha-${GITHUB_SHA}"
-          docker push "$image:0.3.0"
+          docker push "$image:0.4.0"
           docker push "$image:sha-${GITHUB_SHA}"
           docker push "$image:main"
