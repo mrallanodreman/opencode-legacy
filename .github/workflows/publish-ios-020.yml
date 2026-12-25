@@ -1,0 +1,42 @@
+name: Publish verified iOS 0.2.0 artifact
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-ios-020.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: legacy-v0-2-0-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: '51809569957'
+      SOURCE_SHA: '29e55d6564dde372cb5d8338ca380a1397b76eaf'
+    steps:
+      - name: Verify source run and required iOS and bridge jobs
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .name == "Native ARMv7 iOS 9"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs" | jq -e '([.jobs[] | select(.name == "ios-armv7" and .conclusion == "success")] | length == 1) and ([.jobs[] | select(.name == "bridge-test" and .conclusion == "success")] | length == 1)'
+      - uses: actions/download-artifact@v4
+        with:
+          name: opencode-legacy-armv7-ios9
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: 51809569957
+      - name: Check checksums and publish experimental iOS release
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          test -f opencode-legacy && test -f opencode-legacy_0.2.0_iphoneos-arm.deb && test -f install.sh
+          if gh release view v0.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'v0.2.0 already exists; leaving immutable assets unchanged.'
+            exit 0
+          fi
+          gh release create v0.2.0 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --title "OpenCode Legacy 0.2.0 (ARMv7 experimental)" --notes "ARMv7 iOS 9 cross-build, Mach-O validation, checksum and bridge tests passed. The independent macOS host test is not a prerequisite for this experimental iOS release. Real-device smoke test and live device-code authorization remain required." opencode-legacy opencode-legacy_0.2.0_iphoneos-arm.deb SHA256SUMS install.sh
