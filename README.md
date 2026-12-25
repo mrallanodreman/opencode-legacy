@@ -166,3 +166,18 @@ The initial build is experimental. GitHub Actions checks compilation on a curren
 - https://github.com/anomalyco/opencode — original OpenCode (MIT); this implementation is independent, not a copy of its UI or source.
 - https://theos.dev/docs/32-bit-deployment — 32-bit tooling constraints.
 - https://github.com/theos/sdks — supported SDKs.
+
+### Direct-Docker autodeploy alternative
+
+If Coolify's API is unavailable, the owner may use `scripts/auto-deploy.sh` under a
+dedicated Docker-enabled account on SuperServer. It fetches tags from GitHub,
+checks main ancestry, runs tests and the real Codex handshake before starting
+a dedicated Compose project, checks HTTP health and rejects unauthenticated
+access, and restores the previous release if the new health check fails.
+The only host port is loopback **127.0.0.1:8097**. Configure a trusted outbound
+HTTPS tunnel to that port separately, as above. The script expects
+`~/.local/share/opencode-legacy-remote/.env` (0600) containing the owner key
+hash, never the plaintext key. Install it under `~/.local/bin` and schedule
+with a systemd user timer, e.g. every 15 minutes. Only deploy releases; a
+one-time `--commit FULL_SHA` permits initial testing with a reviewed main commit.
+Do not run both Coolify and the direct deployment for the same domain or state.
