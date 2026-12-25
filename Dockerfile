@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 qrencod
     && install -d -o node -g node -m 0700 /home/node/.opencode-legacy-codex /home/node/opencode-legacy-workspace
 WORKDIR /opt/opencode-legacy
 COPY bridge/ ./bridge/
+RUN chmod -R a+rX /opt/opencode-legacy/bridge
 USER node
 ENV PYTHONUNBUFFERED=1 HOME=/home/node
 EXPOSE 8080
