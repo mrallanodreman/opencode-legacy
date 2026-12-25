@@ -1,12 +1,12 @@
 # OpenCode Legacy
 
-Independent experimental native coding agent for jailbroken **iOS 9, ARMv7** (iPad 2 / iPhone 4S). It is not an official OpenCode release or a source-compatible fork of its Bun agent. Two modes: the original OpenAI-compatible API mode (local tools), and private Codex mode over secure SSH to your own modern computer (remote tools).
+Independent experimental native coding agent for jailbroken **iOS 9, ARMv7** (iPad 2 / iPhone 4S). It is not an official OpenCode release or a source-compatible fork of its Bun agent. Three modes: the original OpenAI-compatible API mode (local tools), and private Codex mode over secure SSH to your own modern computer (remote tools), and a single-owner HTTPS remote container for devices outside that network.
 
 ## Why
 
 Upstream OpenCode's Bun build currently targets x64/ARM64. Linux armhf, Android ARM and macOS Intel binaries cannot execute on iOS 9. This project replaces that runtime with Objective-C/Foundation and POSIX, targeting a 32-bit Mach-O executable. It requires neither Node.js nor remote SSH for local-mode use.
 
-## Current milestone: 0.2.0 experimental
+## Current milestone: 0.3.0 experimental
 
 - Interactive CLI, UTF-8, conversation context (in memory), /reset, /help and /quit.
 - User-selected model and full HTTPS API URL (OpenAI-compatible /v1/chat/completions).
@@ -17,6 +17,7 @@ Upstream OpenCode's Bun build currently targets x64/ARM64. Linux armhf, Android 
 - Shell commands are **not sandboxed**; always review before approving. Never run as root. Use a dedicated project directory and do not approve access to secrets.
 - Tool loop requires an API model that implements Chat Completions function calling.
 - Optional official Codex device-code authentication and streamed remote turns over SSH. No OpenAI credentials leave the trusted modern machine.
+- Optional private HTTPS transport for iOS 9 without Tailscale or LAN access; single-owner container requiring an independent secret, TLS, and isolated workspace.
 - API mode remains independent; it still requires an API key and compatible Chat Completions model.
 
 ## Build (Linux x86_64)
@@ -41,16 +42,16 @@ cd build/test-project
 ../opencode-legacy --self-test
 ```
 
-Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful push on main triggers automatic experimental v0.2.0 prerelease publication. A manual run with publish enabled is also available.
+Actions: [Native ARMv7 iOS 9](../../actions/workflows/build.yml). Push builds host and ARMv7 artifacts; a successful iOS build and bridge tests on main trigger automatic experimental v0.3.0 prerelease publication. A manual run with publish enabled is also available.
 
 ## Download and install after a successful published build
 
-Use v0.2.0 for the new Codex bridge (v0.1.1 or later for DEB installation); the experimental v0.1.0 package had a restrictive archive root directory mode. The v0.1.1 package build explicitly sets 0755.
+Use v0.3.0 for the remote HTTPS container, or v0.2.0 for the SSH Codex bridge (v0.1.1 or later for DEB installation); the experimental v0.1.0 package had a restrictive archive root directory mode. The v0.1.1 package build explicitly sets 0755.
 
-Do not run the following until v0.2.0 exists. The repository/release must be public for direct unauthenticated downloads.
+Do not run the following until v0.3.0 exists. The repository/release must be public for direct unauthenticated downloads.
 
 ```sh
-curl -fL https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.2.0/install.sh -o /tmp/opencode-legacy-install.sh
+curl -fL https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.3.0/install.sh -o /tmp/opencode-legacy-install.sh
 sh /tmp/opencode-legacy-install.sh
 export PATH="$HOME/bin:$PATH"
 opencode-legacy --version
@@ -63,7 +64,7 @@ sh ./install.sh ./opencode-legacy ./SHA256SUMS
 export PATH="$HOME/bin:$PATH"
 ```
 
-Alternatively transfer the .deb, validate its SHA256 checksum against SHA256SUMS on a trusted computer, and install as root with `dpkg -i opencode-legacy_0.2.0_iphoneos-arm.deb`. Run the agent as **mobile**, never as root.
+Alternatively transfer the .deb, validate its SHA256 checksum against SHA256SUMS on a trusted computer, and install as root with `dpkg -i opencode-legacy_0.3.0_iphoneos-arm.deb`. Run the agent as **mobile**, never as root.
 
 ## Usage
 
@@ -129,7 +130,34 @@ python3 -m unittest discover -s tests -v
 
 Mock tests cover matching login IDs, rejection, managed session reuse, verified URL, model selection, turns, deny-by-default approvals, terminal sanitization and newline JSON-RPC transport; `--probe` checks the actual App Server handshake without starting login. Real device authorization and a real iOS 9 device smoke test must still be performed.
 
-## Validation status
+## Private remote container (no LAN or Tailscale required on iPad)
+
+For personal access to your own SuperServer only. This is not a public Codex API or a multi-user service. The authenticated transport exposes a single interactive terminal session, not the Codex JSON-RPC endpoint. Your own device login and managed credentials remain inside the dedicated volume. Keep the service private to you; do not share its owner key or expose authentication credentials.
+
+### Deploy once with Coolify
+
+1. New application → Public repository → this repository, branch main → Docker Compose build pack, compose path `/compose.yaml`. Select your SuperServer. Keep default isolated network and named volumes; do not mount the Docker socket or host directories.
+2. On a trusted machine, generate an owner access key and its hash. Save the key in your password manager, enter **only the SHA256 hash** as the Coolify environment variable `OPENCODE_REMOTE_TOKEN_SHA256`. Do not commit either value. Do not use your ChatGPT password as the key.
+   ```sh
+   python3 -c 'import secrets,hashlib; k=secrets.token_urlsafe(32); print("Owner key:", k); print("SHA256:", hashlib.sha256(k.encode()).hexdigest())'
+   ```
+3. Set a dedicated **HTTPS** domain on container port 8080 via the existing trusted reverse proxy or outbound Cloudflare Tunnel. Do not publish port 8080 directly or turn off HTTPS validation on iOS. Preserve Authorization headers, disable caching for the whole origin, and disable request/response body or Authorization logging. Add edge rate limits. Use TLS 1.2+ and a certificate chain trusted by iOS 9; if old-device TLS is not trusted, stop and fix certificate compatibility rather than bypassing verification. TLS must be enforced at the proxy; the internal HTTP port is not a public listener.
+4. Enable Coolify's GitHub push auto-deploy integration (configure its authenticated webhook once; do not put webhook secrets in Git). Every main push rebuilds the service, preserving the named volumes. For production stability, deploy a reviewed tested commit or validated GHCR image digest instead of a floating tag. The `container.yml` workflow separately builds, tests a real Codex handshake and publishes the image to GHCR on success. Keep package permissions restricted to your own deployment if needed; the image contains no secrets.
+5. Confirm `GET /healthz` returns `{"ok":true}` and a POST to `/v1/open` without the owner key returns 401. Test the actual ARMv7 iPad connection on another network before treating remote mode as working.
+
+### Use from another network
+
+Update the package in Cydia. In the iPad terminal, as the unprivileged mobile user:
+
+```sh
+opencode-legacy --remote https://YOUR-PRIVATE-HOST
+```
+
+Enter the owner access key when prompted (hidden). The service then starts the existing Codex bridge. Scan the official device-login QR with your modern phone and enter the displayed temporary code yourself. Existing managed sessions are reused. Use /quit or /logout to end the session; if disconnected unexpectedly, the next connection can explicitly replace an old active session. The gateway rejects concurrent sessions and expires abandoned sessions. A separate owner key protects the terminal even if an attacker reaches the public HTTPS domain. Never paste it into an untrusted origin.
+
+No device code is automatically approved. QR and login codes are sent only through the authenticated, non-cached terminal. Unknown approvals are declined; supported command/file approvals remain explicit, no approval is inferred from an unrestricted remote RPC. Container permissions are intentionally limited; if Codex cannot establish its sandbox, fix the environment rather than disable the sandbox or mount host resources.
+
+### Validation status
 
 The initial build is experimental. GitHub Actions checks compilation on a current macOS host and statically validates the 32-bit iOS executable. Until a real-device launch and provider/tool smoke test succeeds, do not claim iOS compatibility is confirmed. A release is not yet a real-device certification.
 

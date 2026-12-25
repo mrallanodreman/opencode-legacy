@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -14,7 +15,8 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
+JSON_CONSOLE = False
 LOGIN_TIMEOUT = 20 * 60
 RPC_TIMEOUT = 120
 TURN_TIMEOUT = 30 * 60
@@ -34,7 +36,25 @@ def safe(value):
 
 
 def say(value="", end="\n"):
-    print(safe(value), end=end, flush=True)
+    if JSON_CONSOLE:
+        text = safe(value) + end
+        for offset in range(0, len(text), 4096):
+            print(json.dumps({"kind": "text", "text": text[offset:offset+4096]}, ensure_ascii=True), flush=True)
+    else:
+        print(safe(value), end=end, flush=True)
+
+
+def read_input(prompt, approval=False):
+    if not JSON_CONSOLE:
+        return input(prompt)
+    print(json.dumps({"kind": "prompt", "text": safe(prompt), "approval": approval}), flush=True)
+    line = sys.stdin.readline(131073)
+    if not line or len(line) > 131072:
+        raise EOFError
+    value = json.loads(line)
+    if not isinstance(value, str):
+        raise BridgeError("Malformed input")
+    return value
 
 
 class RPC:
@@ -102,9 +122,9 @@ class RPC:
                         say("Approval preview exceeds limit; refusing incomplete approval.")
                     else:
                         say(summary)
-                    if len(summary) <= 16000 and sys.stdin.isatty():
+                    if len(summary) <= 16000 and (sys.stdin.isatty() or JSON_CONSOLE):
                         try:
-                            ans = input("Allow THIS operation on the server? [y/N] ").strip().lower()
+                            ans = read_input("Allow THIS operation on the server? [y/N] ", approval=True).strip().lower()
                         except EOFError:
                             ans = ""
                         if ans in ("y", "yes") and "accept" in (p.get("availableDecisions") or ["accept"]):
@@ -309,14 +329,21 @@ def private_dir(path):
 
 
 def main():
+    global JSON_CONSOLE
     parser = argparse.ArgumentParser(description="Local/personal Codex app-server terminal over SSH.")
     parser.add_argument("--workspace", type=Path, default=Path.home() / "opencode-legacy-workspace")
     parser.add_argument("--probe", action="store_true", help="Verify app-server handshake only; no login.")
     parser.add_argument("--logout", action="store_true", help="Log out from the private managed Codex session.")
+    parser.add_argument("--json-console", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    JSON_CONSOLE = args.json_console
+    if JSON_CONSOLE:
+        def terminate(_signal, _frame):
+            raise SystemExit(143)
+        signal.signal(signal.SIGTERM, terminate)
     if os.geteuid() == 0:
         raise BridgeError("Use a dedicated non-root account on the trusted server.")
-    if not args.probe and not sys.stdin.isatty():
+    if not args.probe and not JSON_CONSOLE and not sys.stdin.isatty():
         raise BridgeError("Interactive terminal required (ssh -tt).")
     os.umask(0o077)
     workspace = args.workspace.expanduser().resolve()
@@ -355,7 +382,7 @@ def main():
             say("/reset /help /quit /logout")
             while True:
                 try:
-                    line = input("\nlegacy> ").strip()
+                    line = read_input("\nlegacy> ").strip()
                 except EOFError:
                     break
                 if line in ("/quit", "/exit"):

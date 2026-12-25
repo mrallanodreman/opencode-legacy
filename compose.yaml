@@ -1,0 +1,20 @@
+services:
+  opencode-legacy:
+    build: .
+    restart: unless-stopped
+    environment:
+      OPENCODE_REMOTE_TOKEN_SHA256: ${OPENCODE_REMOTE_TOKEN_SHA256:?Set the SHA256 of a random owner key}
+    expose:
+      - "8080"
+    volumes:
+      - codex-home:/home/node/.opencode-legacy-codex
+      - codex-workspace:/home/node/opencode-legacy-workspace
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+volumes:
+  codex-home:
+  codex-workspace:

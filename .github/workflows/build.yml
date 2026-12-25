@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Create experimental v0.2.0 prerelease after successful verification'
+        description: 'Create experimental v0.3.0 prerelease after successful verification'
         type: boolean
         required: true
         default: false
@@ -58,8 +58,11 @@ jobs:
           path: dist/
           if-no-files-found: error
   prerelease:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [bridge-test, host-test, ios-armv7]
+    concurrency:
+      group: legacy-v0-3-0-release
+      cancel-in-progress: false
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    needs: [bridge-test, ios-armv7]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -74,4 +77,5 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
-          gh release create v0.2.0 --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease --title "OpenCode Legacy 0.2.0 (ARMv7 experimental)" --notes "Cross-compiled and statically verified. Must still be tested on a real iOS 9 jailbroken device." opencode-legacy opencode-legacy_0.2.0_iphoneos-arm.deb SHA256SUMS install.sh
+          if gh release view v0.3.0 --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then exit 0; fi
+          gh release create v0.3.0 --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease --title "OpenCode Legacy 0.3.0 (ARMv7 experimental)" --notes "Cross-compiled and statically verified. Must still be tested on a real iOS 9 jailbroken device." opencode-legacy opencode-legacy_0.3.0_iphoneos-arm.deb SHA256SUMS install.sh

@@ -1,0 +1,9 @@
+.git
+.github
+.theos
+.toolchain
+build
+dist
+.env
+**/__pycache__
+**/*.pyc

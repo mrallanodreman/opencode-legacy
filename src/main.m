@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "0.2.0"
+#define VERSION "0.3.0"
 #define LIMIT (32 * 1024)
 #define MAX_ROUNDS 10
 #define MAX_HISTORY_BYTES (256 * 1024)
@@ -337,10 +337,103 @@ static int RemoteCodex(NSString *target) {
     return 1;
 }
 
+static BOOL ValidRemoteOrigin(NSString *origin) {
+    if (!origin.length) return NO;
+    NSURLComponents *c = [NSURLComponents componentsWithString:origin];
+    return [c.scheme.lowercaseString isEqual:@"https"] && c.host.length &&
+           !c.user && !c.password && !c.query && !c.fragment &&
+           (!c.path.length || [c.path isEqual:@"/"]);
+}
+static NSDictionary *RemoteHTTP(NSURLSession *session, NSString *origin, NSString *key,
+                                 NSString *path, NSDictionary *payload) {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:[origin stringByAppendingString:path]]];
+    req.HTTPMethod = @"POST";
+    req.HTTPBody = JSON(payload, NULL);
+    req.timeoutInterval = 25;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block NSData *data; __block NSURLResponse *response; __block NSError *error;
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:req completionHandler:
+        ^(NSData *d, NSURLResponse *r, NSError *e) {
+            data = d; response = r; error = e; dispatch_semaphore_signal(sem);
+        }];
+    [task resume];
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 30LL*NSEC_PER_SEC))) {
+        [task cancel]; Error(@"Remote request timed out."); return nil;
+    }
+    if (error) {
+        Error([NSString stringWithFormat:@"HTTPS error: %@ (verify TLS trust and network)", error.localizedDescription]);
+        return nil;
+    }
+    if (![response isKindOfClass:[NSHTTPURLResponse class]] ||
+        [(NSHTTPURLResponse *)response statusCode] != 200 || data.length > 512*1024) {
+        Error([NSString stringWithFormat:@"Remote server rejected request (HTTP %ld).",
+              (long)([response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0)]);
+        return nil;
+    }
+    id parsed = Parse(data);
+    return [parsed isKindOfClass:[NSDictionary class]] ? parsed : nil;
+}
+static int RemoteHTTPS(NSString *origin) {
+    if (!origin.length) { Print(@"Private HTTPS server (https://host): "); origin = Line(); }
+    if (!ValidRemoteOrigin(origin)) { Error(@"Specify a trusted HTTPS origin, without a path or credentials."); return 1; }
+    if ([origin hasSuffix:@"/"]) origin = [origin substringToIndex:origin.length-1];
+    Print([NSString stringWithFormat:@"Private server: %@. Remote tools run in its isolated workspace.\n",origin]);
+    char *pass = getpass("Owner access key (hidden, not your OpenAI password): ");
+    NSString *key = pass ? [NSString stringWithUTF8String:pass] : nil;
+    if (pass) { volatile char *wipe = pass; while (*wipe) *wipe++ = 0; }
+    if (key.length < 32 || key.length > 128) {
+        Error(@"A random owner access key is required."); return 1;
+    }
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.HTTPShouldSetCookies = NO; cfg.URLCache = nil;
+    cfg.timeoutIntervalForResource = 30;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg delegate:[NoRedirect new] delegateQueue:nil];
+    NSString *sid = Str(RemoteHTTP(session, origin, key, @"/v1/open", @{})[@"session"]);
+    if (!sid.length && Confirm(@"If a previously disconnected session is still active, end that session and reconnect?")) {
+        sid = Str(RemoteHTTP(session, origin, key, @"/v1/open", @{@"replace":@YES})[@"session"]);
+    }
+    if (!sid.length) { [session invalidateAndCancel]; return 1; }
+    NSInteger after = 0;
+    BOOL failed = NO, done = NO;
+    while (!done) {
+        @autoreleasepool {
+            NSDictionary *result = RemoteHTTP(session, origin, key, @"/v1/poll", @{@"session":sid, @"after":@(after)});
+            if (!result) { failed = YES; break; }
+            NSArray *events = Array(result[@"events"]);
+            for (id obj in events) {
+                NSDictionary *event = Dict(obj);
+                NSInteger eid = [event[@"id"] integerValue];
+                if (eid != after + 1) { Error(@"Remote event sequence invalid."); failed=YES; done=YES; break; }
+                after = eid;
+                NSString *kind = Str(event[@"kind"]);
+                if ([kind isEqual:@"text"]) Print(Str(event[@"text"]));
+                else if ([kind isEqual:@"prompt"]) {
+                    Print(Str(event[@"text"]));
+                    NSString *line = Line();
+                    if (!line) { done=YES; break; }
+                    if (line.length > 8192) { Error(@"Input too long."); done=YES; failed=YES; break; }
+                    if (![RemoteHTTP(session, origin, key, @"/v1/input",
+                        @{@"session":sid, @"prompt":@(eid), @"value":line})[@"ok"] boolValue]) {
+                        failed=YES; done=YES; break;
+                    }
+                } else { Error(@"Unknown remote event."); failed=YES; done=YES; break; }
+            }
+            if ([result[@"closed"] boolValue] && !events.count) done=YES;
+            if (!done && !events.count) sleep(1);
+        }
+    }
+    RemoteHTTP(session, origin, key, @"/v1/close", @{@"session":sid});
+    [session finishTasksAndInvalidate];
+    return failed ? 1 : 0;
+}
+
 static int SelfTest(void) {
     NSArray *tools = Tools();
     NSData *data = JSON(tools,NULL);
-    if (!ValidSSHTarget(@"mobile@superserver") || ValidSSHTarget(@"-oProxyCommand=x") || ValidSSHTarget(@"host;whoami") ||
+    if (!ValidRemoteOrigin(@"https://example.com") || ValidRemoteOrigin(@"http://example.com") || ValidRemoteOrigin(@"https://a:b@example.com") || ValidRemoteOrigin(@"https://example.com/foo") || !ValidSSHTarget(@"mobile@superserver") || ValidSSHTarget(@"-oProxyCommand=x") || ValidSSHTarget(@"host;whoami") ||
         tools.count != 4 || Array(Parse(data)).count != 4 || !Within(workspace) || Path(@"../",NO) ||
         !Path(@".",NO) || ![Tool(@"unknown",@{}) hasPrefix:@"Error"] || ![Safe(@"\033[31m") hasPrefix:@"\\u001b"]) {
         Error(@"Self-test failed."); return 1;
@@ -357,12 +450,17 @@ int main(int argc, char **argv) {
         if ([flag isEqualToString:@"--version"]) { printf("OpenCode Legacy %s\n",VERSION); return 0; }
         if ([flag isEqualToString:@"--self-test"]) return SelfTest();
         if ([flag isEqualToString:@"--help"] || [flag isEqualToString:@"-h"]) {
-            puts("opencode-legacy [--version|--self-test|--help|--codex [SSH-host]]\n--codex: private SSH bridge; set LEGACY_CODEX_SSH or supply an alias.\nAPI mode: Set LEGACY_MODEL and optional LEGACY_API_URL (full HTTPS /v1/chat/completions).\nAPI key: LEGACY_API_KEY or hidden prompt. Run in a dedicated project directory as mobile.");
+            puts("opencode-legacy [--version|--self-test|--help|--codex [SSH-host]|--remote [HTTPS-origin]]\n--remote: private authenticated HTTPS container; set LEGACY_REMOTE_URL or supply an origin.\n--codex: private SSH bridge; set LEGACY_CODEX_SSH or supply an alias.\nAPI mode: Set LEGACY_MODEL and optional LEGACY_API_URL (full HTTPS /v1/chat/completions).\nAPI key: LEGACY_API_KEY or hidden prompt. Run in a dedicated project directory as mobile.");
             return 0;
         }
         if (geteuid() == 0) { Error(@"Run as the unprivileged mobile user, not root."); return 1; }
         if (!isatty(STDIN_FILENO)) { Error(@"Interactive terminal required."); return 1; }
         if ([workspace isEqual:@"/"]) { Error(@"Choose a project directory, not filesystem root."); return 1; }
+        if ([flag isEqualToString:@"--remote"] || (!flag.length && Env("LEGACY_REMOTE_URL").length)) {
+            if (argc > 3) { Error(@"Usage: opencode-legacy --remote [HTTPS-origin]"); return 1; }
+            NSString *origin = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : Env("LEGACY_REMOTE_URL");
+            return RemoteHTTPS(origin);
+        }
         if ([flag isEqualToString:@"--codex"] || (!flag.length && Env("LEGACY_CODEX_SSH").length)) {
             if (argc > 3) { Error(@"Usage: opencode-legacy --codex [SSH-host]"); return 1; }
             NSString *target = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : Env("LEGACY_CODEX_SSH");

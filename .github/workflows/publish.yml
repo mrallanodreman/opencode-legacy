@@ -28,8 +28,8 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
-          if gh release view v0.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v0.2.0 already exists; immutable release assets left unchanged."
+          if gh release view v0.3.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.3.0 already exists; immutable release assets left unchanged."
             exit 0
           fi
-          gh release create v0.2.0 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --title "OpenCode Legacy 0.2.0 (ARMv7 experimental)" --notes "Cross-compiled and statically verified; real iOS 9 device smoke test still required." opencode-legacy opencode-legacy_0.2.0_iphoneos-arm.deb SHA256SUMS install.sh
+          gh release create v0.3.0 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --title "OpenCode Legacy 0.3.0 (ARMv7 experimental)" --notes "Cross-compiled and statically verified; real iOS 9 device smoke test still required." opencode-legacy opencode-legacy_0.3.0_iphoneos-arm.deb SHA256SUMS install.sh
