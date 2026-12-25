@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "0.1.1"
+#define VERSION "0.2.0"
 #define LIMIT (32 * 1024)
 #define MAX_ROUNDS 10
 #define MAX_HISTORY_BYTES (256 * 1024)
@@ -307,10 +307,41 @@ static BOOL Turn(NSMutableArray *history, NSString *prompt) {
 static NSMutableArray *NewHistory(void) {
     return [NSMutableArray arrayWithObject:@{@"role":@"system",@"content":[systemPrompt stringByAppendingFormat:@"\nWorkspace: %@",workspace]}];
 }
+static BOOL ValidSSHTarget(NSString *target) {
+    if (!target.length || target.length > 255 || [target hasPrefix:@"-"]) return NO;
+    NSUInteger ats = 0;
+    for (NSUInteger i = 0; i < target.length; i++) {
+        unichar c = [target characterAtIndex:i];
+        if (c == '@') { if (++ats > 1 || i == 0 || i + 1 == target.length) return NO; continue; }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return NO;
+    }
+    return YES;
+}
+static int RemoteCodex(NSString *target) {
+    if (!target.length) {
+        Print(@"Trusted SSH host/alias (user@host): ");
+        target = Line();
+    }
+    if (!ValidSSHTarget(target)) { Error(@"Invalid SSH host/alias. Use ~/.ssh/config for custom ports or IPv6."); return 1; }
+    Print(@"Codex mode: authentication and tools run on your trusted personal server.\n");
+    unsetenv("LEGACY_API_KEY");
+    unsetenv("OPENAI_API_KEY");
+    // Fixed remote command, no shell interpolation of user-supplied destination.
+    // Require a pre-verified host key; do not forward the SSH agent or ports.
+    char *args[] = {(char *)"ssh", (char *)"-tt", (char *)"-o", (char *)"StrictHostKeyChecking=yes",
+                   (char *)"-o", (char *)"ForwardAgent=no", (char *)"-o", (char *)"ClearAllForwardings=yes",
+                   (char *)target.UTF8String, (char *)"exec \"$HOME/.local/bin/opencode-legacy-bridge\"", NULL};
+    execvp("ssh", args);
+    Error([NSString stringWithFormat:@"Unable to launch SSH: %s (install OpenSSH on iOS).", strerror(errno)]);
+    return 1;
+}
+
 static int SelfTest(void) {
     NSArray *tools = Tools();
     NSData *data = JSON(tools,NULL);
-    if (tools.count != 4 || Array(Parse(data)).count != 4 || !Within(workspace) || Path(@"../",NO) ||
+    if (!ValidSSHTarget(@"mobile@superserver") || ValidSSHTarget(@"-oProxyCommand=x") || ValidSSHTarget(@"host;whoami") ||
+        tools.count != 4 || Array(Parse(data)).count != 4 || !Within(workspace) || Path(@"../",NO) ||
         !Path(@".",NO) || ![Tool(@"unknown",@{}) hasPrefix:@"Error"] || ![Safe(@"\033[31m") hasPrefix:@"\\u001b"]) {
         Error(@"Self-test failed."); return 1;
     }
@@ -326,12 +357,18 @@ int main(int argc, char **argv) {
         if ([flag isEqualToString:@"--version"]) { printf("OpenCode Legacy %s\n",VERSION); return 0; }
         if ([flag isEqualToString:@"--self-test"]) return SelfTest();
         if ([flag isEqualToString:@"--help"] || [flag isEqualToString:@"-h"]) {
-            puts("opencode-legacy [--version|--self-test|--help]\nSet LEGACY_MODEL and optional LEGACY_API_URL (full HTTPS /v1/chat/completions).\nAPI key: LEGACY_API_KEY or hidden prompt. Run in a dedicated project directory as mobile.");
+            puts("opencode-legacy [--version|--self-test|--help|--codex [SSH-host]]\n--codex: private SSH bridge; set LEGACY_CODEX_SSH or supply an alias.\nAPI mode: Set LEGACY_MODEL and optional LEGACY_API_URL (full HTTPS /v1/chat/completions).\nAPI key: LEGACY_API_KEY or hidden prompt. Run in a dedicated project directory as mobile.");
             return 0;
         }
         if (geteuid() == 0) { Error(@"Run as the unprivileged mobile user, not root."); return 1; }
         if (!isatty(STDIN_FILENO)) { Error(@"Interactive terminal required."); return 1; }
         if ([workspace isEqual:@"/"]) { Error(@"Choose a project directory, not filesystem root."); return 1; }
+        if ([flag isEqualToString:@"--codex"] || (!flag.length && Env("LEGACY_CODEX_SSH").length)) {
+            if (argc > 3) { Error(@"Usage: opencode-legacy --codex [SSH-host]"); return 1; }
+            NSString *target = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : Env("LEGACY_CODEX_SSH");
+            return RemoteCodex(target);
+        }
+        if (flag.length) { Error(@"Unknown option. Use --help."); return 1; }
         apiURL = Env("LEGACY_API_URL");
         if (!apiURL.length) apiURL = @"https://api.openai.com/v1/chat/completions";
         NSURL *url = [NSURL URLWithString:apiURL];

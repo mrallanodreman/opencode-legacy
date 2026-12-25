@@ -2,7 +2,7 @@
 # Install locally, without root unless opting into dpkg manually.
 # Download only from an explicit versioned release over verified HTTPS.
 set -eu
-release=https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.1.1
+release=https://github.com/mrallanodreman/opencode-legacy/releases/download/v0.2.0
 if [ "$(uname -s)" != Darwin ]; then
     echo "This is a jailbroken iOS ARMv7 installer, not a Linux installer." >&2
     exit 1

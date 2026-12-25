@@ -7,3 +7,7 @@ packages/
 .env
 *.key
 .DS_Store
+
+# Python test/bridge bytecode
+__pycache__/
+*.pyc

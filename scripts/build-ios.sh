@@ -26,10 +26,10 @@ install -d "$stage/DEBIAN" "$stage/usr/bin"
 install -m 644 control "$stage/DEBIAN/control"
 install -m 755 dist/opencode-legacy "$stage/usr/bin/opencode-legacy"
 # gzip for old rootful Cydia dpkg, rather than zstd.
-dpkg-deb --root-owner-group -Zgzip --build "$stage" dist/opencode-legacy_0.1.1_iphoneos-arm.deb
+dpkg-deb --root-owner-group -Zgzip --build "$stage" dist/opencode-legacy_0.2.0_iphoneos-arm.deb
 cp scripts/install.sh dist/install.sh
 (
   cd dist
-  sha256sum opencode-legacy opencode-legacy_0.1.1_iphoneos-arm.deb install.sh > SHA256SUMS
+  sha256sum opencode-legacy opencode-legacy_0.2.0_iphoneos-arm.deb install.sh > SHA256SUMS
 )
-dpkg-deb --info dist/opencode-legacy_0.1.1_iphoneos-arm.deb
+dpkg-deb --info dist/opencode-legacy_0.2.0_iphoneos-arm.deb
